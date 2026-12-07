@@ -189,8 +189,8 @@ importers:
         specifier: ^1.31.0
         version: 1.31.0(vitest@5.1.0)
       '@podman-desktop/eslint-config':
-        specifier: 0.1.1
-        version: 0.1.1(eslint@10.16.0)(svelte-eslint-parser@1.13.0(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript-eslint@8.74.0(eslint@10.16.0)(typescript@6.0.3))
+        specifier: 0.1.2
+        version: 0.1.2(eslint@10.16.0)(svelte-eslint-parser@1.13.0(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript-eslint@8.74.0(eslint@10.16.0)(typescript@6.0.3))
       '@types/node':
         specifier: ^24.19.4
         version: 24.19.4
@@ -596,8 +596,8 @@ packages:
   '@podman-desktop/api@1.31.0':
     resolution: {integrity: sha512-4aUPr1PLqoGIwC3L545mtntzFPWLz+19Ls12/jYzY/es9XAccuwPPvXBTUosW0JPhBwHxboSyLOpQ1vJxYrZ5w==}
 
-  '@podman-desktop/eslint-config@0.1.1':
-    resolution: {integrity: sha512-GsrO9zfd1eb98QKnFsAevA5LK0Tp7uVqt4WJMSn1h39cFZOehsFayH6jkkA1eve6bfL76q9fTo0nO5u4S5q9NA==}
+  '@podman-desktop/eslint-config@0.1.2':
+    resolution: {integrity: sha512-Vxw1Ag4ddRL8BGeoC/WlBwnTCNeAdZZrMlfo0Fdpl/qTe28ApvtPxiUlygoMuVZ49mfttVZR/+hJWadMJ4dLAA==}
     peerDependencies:
       eslint: '>=10'
       svelte: ^5.59.1
@@ -1234,10 +1234,6 @@ packages:
     resolution: {integrity: sha512-GwxlMgTTXwIom+ebC7an3k6RaJDwklRQQnfiXsLPGicu8FYV/k/+1/9YY2OU2+r938H2t4X0TDxoif+HP2rjzQ==}
     engines: {node: '>=4'}
 
-  postcss@8.5.33:
-    resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
-    engines: {node: ^10 || ^12 || >=14}
-
   postcss@8.5.34:
     resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
     engines: {node: ^10 || ^12 || >=14}
@@ -1724,7 +1720,7 @@ snapshots:
 
   '@podman-desktop/api@1.31.0': {}
 
-  '@podman-desktop/eslint-config@0.1.1(eslint@10.16.0)(svelte-eslint-parser@1.13.0(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript-eslint@8.74.0(eslint@10.16.0)(typescript@6.0.3))':
+  '@podman-desktop/eslint-config@0.1.2(eslint@10.16.0)(svelte-eslint-parser@1.13.0(svelte@5.59.2(@typescript-eslint/types@8.74.0)))(svelte@5.59.2(@typescript-eslint/types@8.74.0))(typescript-eslint@8.74.0(eslint@10.16.0)(typescript@6.0.3))':
     dependencies:
       eslint: 10.16.0
       svelte: 5.59.2(@typescript-eslint/types@8.74.0)
@@ -2308,19 +2304,13 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  postcss-scss@4.0.9(postcss@8.5.33):
+  postcss-scss@4.0.9(postcss@8.5.34):
     dependencies:
-      postcss: 8.5.33
+      postcss: 8.5.34
 
   postcss-selector-parser@7.2.1:
     dependencies:
       util-deprecate: 1.0.2
-
-  postcss@8.5.33:
-    dependencies:
-      nanoid: 3.3.20
-      picocolors: 1.1.1
-      source-map-js: 1.2.2
 
   postcss@8.5.34:
     dependencies:
@@ -2379,8 +2369,8 @@ snapshots:
       eslint-scope: 8.4.0
       eslint-visitor-keys: 4.2.1
       espree: 10.4.0
-      postcss: 8.5.33
-      postcss-scss: 4.0.9(postcss@8.5.33)
+      postcss: 8.5.34
+      postcss-scss: 4.0.9(postcss@8.5.34)
       postcss-selector-parser: 7.2.1
       semver: 7.8.6
     optionalDependencies:
