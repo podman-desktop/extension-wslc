@@ -34,7 +34,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.10",
     "@eslint/js": "^10.0.1",
     "@podman-desktop/api": "^1.31.0",
     "@podman-desktop/api-mocks-vitest": "^1.31.0",
