@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  ***********************************************************************/
 
-import { type SpawnOptionsWithoutStdio, spawn } from 'node:child_process';
+import { ChildProcess, type ExecFileOptions, execFile, type SpawnOptionsWithoutStdio, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { access } from 'node:fs/promises';
 import { request, type RequestOptions } from 'node:http';
@@ -24,7 +24,7 @@ import { arch } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { Container, injectable, injectFromBase } from 'inversify';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { assert, beforeEach, describe, expect, test, vi } from 'vitest';
 import { BridgeConfiguration } from '/@/config/bridge-config';
 import { ExtensionContextSymbol } from '/@/inject/symbol';
 import {
@@ -129,6 +129,7 @@ class FakeChild extends EventEmitter implements BridgeChildProcess {
 let child: FakeChild;
 let pingResponse: FakePingResponse;
 let pingRequestError: Error | undefined;
+let doctorRun: () => Promise<{ exitCode: number; stdout: string }>;
 let manager: TestWslcBridgeManager;
 let unexpectedExit: (error: Error) => void;
 let debugMock: (...data: unknown[]) => void;
@@ -139,6 +140,7 @@ let errorMock: (...data: unknown[]) => void;
 class TestWslcBridgeManager extends WslcBridgeManager {
   readonly spawnRequests: { executablePath: string; args: string[]; options: SpawnOptionsWithoutStdio }[] = [];
   readonly pingRequests: RequestOptions[] = [];
+  readonly doctorRequests: { executablePath: string; args: string[]; options: ExecFileOptions }[] = [];
 
   resolveExecutable(architecture: string): string {
     return this.resolveBridgeExecutable(architecture);
@@ -160,6 +162,15 @@ class TestWslcBridgeManager extends WslcBridgeManager {
     this.pingRequests.push(options);
     return new FakePingRequest(options, onResponse);
   }
+
+  protected override runDoctor(
+    executablePath: string,
+    args: string[],
+    options: ExecFileOptions,
+  ): Promise<{ exitCode: number; stdout: string }> {
+    this.doctorRequests.push({ executablePath, args, options });
+    return doctorRun();
+  }
 }
 
 @injectable()
@@ -175,6 +186,23 @@ class NodeWslcBridgeManager extends WslcBridgeManager {
   ): BridgePingRequest {
     return this.createPingRequest(options, onResponse);
   }
+
+  callRunDoctor(
+    executablePath: string,
+    args: string[],
+    options: ExecFileOptions,
+  ): Promise<{ exitCode: number; stdout: string }> {
+    return this.runDoctor(executablePath, args, options);
+  }
+}
+
+function mockExecFileResult(error: Error, stdout: string): void {
+  vi.mocked(execFile).mockImplementation((...args: unknown[]): ChildProcess => {
+    const callback = args[3];
+    assert(typeof callback === 'function');
+    callback(error, stdout, '');
+    return new ChildProcess();
+  });
 }
 
 function readinessRecord(overrides: Record<string, unknown> = {}): string {
@@ -219,6 +247,8 @@ beforeEach(() => {
 
   resetBridgeFakes();
   pingRequestError = undefined;
+  doctorRun = (): Promise<{ exitCode: number; stdout: string }> =>
+    Promise.resolve({ exitCode: 0, stdout: '{"os":"windows","arch":"amd64","wslcVersion":"0.1.0"}\n' });
   unexpectedExit = vi.fn<(error: Error) => void>();
 
   const container = new Container();
@@ -276,6 +306,70 @@ describe('WslcBridgeManager node process and HTTP calls', () => {
     nodeManager.callCreatePingRequest(options, onResponse);
 
     expect(request).toHaveBeenCalledWith(options, onResponse);
+  });
+
+  test('resolves the doctor exit code and stdout through node:child_process', async () => {
+    mockExecFileResult(Object.assign(new Error('exit 4'), { code: 4 }), '{"error":"too old"}');
+
+    await expect(nodeManager.callRunDoctor('bridge.exe', ['doctor'], {})).resolves.toEqual({
+      exitCode: 4,
+      stdout: '{"error":"too old"}',
+    });
+  });
+
+  test('rejects the doctor run when the process cannot be started or is killed', async () => {
+    const spawnError = Object.assign(new Error('spawn EACCES'), { code: 'EACCES' });
+    mockExecFileResult(spawnError, '');
+
+    await expect(nodeManager.callRunDoctor('bridge.exe', ['doctor'], {})).rejects.toBe(spawnError);
+  });
+});
+
+describe('WslcBridgeManager.doctor', () => {
+  test('runs the bundled bridge doctor and returns the WSLC version', async () => {
+    const signal = new AbortController().signal;
+
+    await expect(manager.doctor(signal)).resolves.toEqual({ exitCode: 0, wslcVersion: '0.1.0' });
+
+    const executablePath = resolve(extensionDirectory, 'dist', 'bin', 'win32-x64', 'wslc-bridge.exe');
+    expect(manager.doctorRequests).toEqual([
+      {
+        executablePath,
+        args: ['doctor', '--json'],
+        options: {
+          cwd: dirname(executablePath),
+          windowsHide: true,
+          timeout: testBridgeConfiguration.startupTimeoutMs,
+          signal,
+        },
+      },
+    ]);
+  });
+
+  test('returns the exit code and error of a failed prerequisite check', async () => {
+    doctorRun = (): Promise<{ exitCode: number; stdout: string }> =>
+      Promise.resolve({ exitCode: 3, stdout: '{"os":"windows","error":"wslc.exe was not found"}\n' });
+
+    await expect(manager.doctor()).resolves.toEqual({ exitCode: 3, error: 'wslc.exe was not found' });
+  });
+
+  test('returns only the exit code when the doctor output is not JSON', async () => {
+    doctorRun = (): Promise<{ exitCode: number; stdout: string }> =>
+      Promise.resolve({ exitCode: 1, stdout: 'unknown command "doctor"' });
+
+    await expect(manager.doctor()).resolves.toEqual({ exitCode: 1 });
+    expect(debugMock).toHaveBeenCalledWith(
+      'WSL Containers bridge doctor emitted non-JSON output',
+      'unknown command "doctor"',
+      expect.any(SyntaxError),
+    );
+  });
+
+  test('rejects when the bridge executable is missing', async () => {
+    vi.mocked(access).mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }));
+
+    await expect(manager.doctor()).rejects.toThrow('WSL Containers bridge executable is missing');
+    expect(manager.doctorRequests).toHaveLength(0);
   });
 });
 
