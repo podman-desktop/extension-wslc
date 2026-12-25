@@ -20,22 +20,35 @@ import {
   type ContainerProviderConnection,
   type Disposable,
   type ExtensionContext,
+  type Logger,
   type Provider,
   type ProviderConnectionStatus,
+  type ProviderInstallation,
+  type ProviderUpdate,
+  process as podmanProcess,
   provider,
   type TelemetryLogger,
 } from '@podman-desktop/api';
 import { inject, injectable, postConstruct, preDestroy } from 'inversify';
 import { BridgeConfiguration } from '/@/config/bridge-config';
 import { ExtensionContextSymbol, TelemetryLoggerSymbol } from '/@/inject/symbol';
-import { WslcBridgeManager } from './wslc-bridge-manager';
+import { type BridgeDoctorResult, WslcBridgeManager } from './wslc-bridge-manager';
 
 @injectable()
 export class WslcProviderManager {
   static readonly PROVIDER_ID = 'wslc';
+  // Matches the bridge's MinimumWSLVersion; shown as the target of the WSL update action.
+  protected static readonly MINIMUM_WSL_VERSION = '2.9.3';
+  // Exit codes of `wslc-bridge.exe doctor`.
+  protected static readonly DOCTOR_EXIT_READY = 0;
+  protected static readonly DOCTOR_EXIT_WSLC_MISSING = 3;
+  protected static readonly DOCTOR_EXIT_WSL_UNSUPPORTED = 4;
+  protected static readonly DOCTOR_EXIT_RUNTIME_UNAVAILABLE = 6;
 
   #wslcProvider: Provider | undefined;
   #connectionDisposable: Disposable | undefined;
+  #installationDisposable: Disposable | undefined;
+  #updateDisposable: Disposable | undefined;
   #connectionStatus: ProviderConnectionStatus = 'stopped';
   #refreshTimer: NodeJS.Timeout | undefined;
   #refreshPromise: Promise<void> | undefined;
@@ -62,7 +75,7 @@ export class WslcProviderManager {
     const wslcProvider = provider.createProvider({
       name: 'WSL Containers',
       id: WslcProviderManager.PROVIDER_ID,
-      status: 'installed',
+      status: 'unknown',
       images: {
         icon: './icon.png',
         logo: './icon.png',
@@ -92,6 +105,10 @@ export class WslcProviderManager {
         await this.stopBridge();
         console.warn('WSL Containers bridge health check failed', error);
       }
+    }
+
+    if (!(await this.checkPrerequisites(wslcProvider))) {
+      return;
     }
 
     if (this.#bridgeStartupFailures >= this.configuration.maxConsecutiveStartupFailures) {
@@ -180,10 +197,122 @@ export class WslcProviderManager {
       this.#refreshTimer = undefined;
     }
     await this.#refreshPromise;
+    this.disposeInstallation();
+    this.disposeUpdate();
     await this.cleanupConnection();
     await this.stopBridge();
     this.#wslcProvider = undefined;
     this.#abortController = undefined;
+  }
+
+  private async checkPrerequisites(wslcProvider: Provider): Promise<boolean> {
+    let doctor: BridgeDoctorResult;
+    try {
+      doctor = await this.wslcBridgeManager.doctor(this.#abortController?.signal);
+    } catch (error: unknown) {
+      if (!this.#stopMonitoringStatus) {
+        wslcProvider.updateStatus('error');
+        console.error('WSL Containers prerequisites could not be checked', error);
+      }
+      await this.cleanupConnection();
+      await this.stopBridge();
+      return false;
+    }
+    if (this.#stopMonitoringStatus) {
+      return false;
+    }
+
+    if (doctor.exitCode === WslcProviderManager.DOCTOR_EXIT_READY) {
+      this.disposeInstallation();
+      this.disposeUpdate();
+      wslcProvider.updateVersion(doctor.wslcVersion);
+      this.telemetryLogger.logUsage('runtimeDetected', { version: doctor.wslcVersion });
+      return true;
+    }
+
+    switch (doctor.exitCode) {
+      case WslcProviderManager.DOCTOR_EXIT_WSLC_MISSING:
+        this.disposeUpdate();
+        wslcProvider.updateVersion();
+        wslcProvider.updateStatus('not-installed');
+        this.registerInstallation();
+        console.warn('WSL Containers prerequisites are not met', doctor.error);
+        break;
+      case WslcProviderManager.DOCTOR_EXIT_WSL_UNSUPPORTED:
+        this.disposeInstallation();
+        wslcProvider.updateStatus('installed');
+        this.registerUpdate();
+        console.warn('WSL Containers prerequisites are not met', doctor.error);
+        break;
+      case WslcProviderManager.DOCTOR_EXIT_RUNTIME_UNAVAILABLE:
+        wslcProvider.updateStatus('stopped');
+        console.error('WSL Containers runtime is not responding', doctor.error);
+        break;
+      default:
+        wslcProvider.updateStatus('error');
+        console.error('WSL Containers prerequisites check failed', doctor.error);
+    }
+    // Status is published first so a failed bridge stop cannot leave it stale.
+    await this.cleanupConnection();
+    await this.stopBridge();
+    return false;
+  }
+
+  private registerUpdate(): void {
+    if (this.#updateDisposable || !this.#wslcProvider) {
+      return;
+    }
+
+    const update: ProviderUpdate = {
+      version: WslcProviderManager.MINIMUM_WSL_VERSION,
+      update: async (logger: Logger): Promise<void> => {
+        await this.updateWsl(logger, `Updating WSL to ${WslcProviderManager.MINIMUM_WSL_VERSION} or newer`);
+      },
+    };
+    this.#updateDisposable = this.#wslcProvider.registerUpdate(update);
+    this.extensionContext.subscriptions.push(this.#updateDisposable);
+  }
+
+  private registerInstallation(): void {
+    if (this.#installationDisposable || !this.#wslcProvider) {
+      return;
+    }
+
+    const installation: ProviderInstallation = {
+      install: async (logger: Logger): Promise<void> => {
+        await this.updateWsl(logger, 'Installing WSL Containers prerequisites with wsl --update');
+      },
+    };
+    this.#installationDisposable = this.#wslcProvider.registerInstallation(installation);
+    this.extensionContext.subscriptions.push(this.#installationDisposable);
+  }
+
+  private async updateWsl(logger: Logger, message: string): Promise<void> {
+    logger.log(message);
+    await podmanProcess.exec('wsl', ['--update'], { encoding: 'utf16le' });
+    await this.#refreshPromise;
+    await this.refresh();
+  }
+
+  private disposeInstallation(): void {
+    this.disposeSubscription(this.#installationDisposable);
+    this.#installationDisposable = undefined;
+  }
+
+  private disposeUpdate(): void {
+    this.disposeSubscription(this.#updateDisposable);
+    this.#updateDisposable = undefined;
+  }
+
+  private disposeSubscription(disposable: Disposable | undefined): void {
+    if (!disposable) {
+      return;
+    }
+    disposable.dispose();
+    const index = this.extensionContext.subscriptions.indexOf(disposable);
+    if (index >= 0) {
+      this.extensionContext.subscriptions.splice(index, 1);
+    }
   }
 
   private async ensureBridge(): Promise<void> {
