@@ -4,3 +4,4 @@ allowBuilds:
   esbuild: true
 overrides:
   cross-spawn@^7: ^7.1.2
+  minimatch@^11: ^11.0.31
