@@ -60,7 +60,7 @@ describe('InversifyBinding', () => {
     expect(provider.createProvider).toHaveBeenCalledWith({
       name: 'WSL Containers',
       id: 'wslc',
-      status: 'installed',
+      status: 'unknown',
       images: { icon: './icon.png', logo: './icon.png' },
     });
   });

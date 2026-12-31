@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  ***********************************************************************/
 
-import { spawn, type SpawnOptionsWithoutStdio } from 'node:child_process';
+import { execFile, type ExecFileOptions, spawn, type SpawnOptionsWithoutStdio } from 'node:child_process';
 import { type EventEmitter, once } from 'node:events';
 import { access } from 'node:fs/promises';
 import { request, type RequestOptions } from 'node:http';
@@ -48,6 +48,12 @@ export interface BridgePingResponse extends AsyncIterable<unknown> {
   setEncoding(encoding: BufferEncoding): this;
 }
 
+export interface BridgeDoctorResult {
+  readonly exitCode: number;
+  readonly wslcVersion?: string;
+  readonly error?: string;
+}
+
 @injectable()
 export class WslcBridgeManager {
   protected static readonly READINESS_EVENT_SCHEMA = z.object({
@@ -56,6 +62,11 @@ export class WslcBridgeManager {
     bridgeVersion: z.string(),
     pipe: z.string(),
     guestApiVersion: z.string(),
+  });
+
+  protected static readonly DOCTOR_RESULT_SCHEMA = z.object({
+    wslcVersion: z.string().optional(),
+    error: z.string().optional(),
   });
 
   #child: BridgeChildProcess | undefined;
@@ -119,6 +130,26 @@ export class WslcBridgeManager {
     }
   }
 
+  // Exit codes follow the bridge: 0 ready, 3 WSLC missing, 4 WSL missing or too old, 6 runtime not responding.
+  async doctor(signal?: AbortSignal): Promise<BridgeDoctorResult> {
+    const executablePath = this.resolveBridgeExecutable(arch());
+    await this.checkExecutable(executablePath);
+    const { exitCode, stdout } = await this.runDoctor(executablePath, ['doctor', '--json'], {
+      cwd: dirname(executablePath),
+      windowsHide: true,
+      timeout: this.configuration.startupTimeoutMs,
+      signal,
+    });
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stdout);
+    } catch (error: unknown) {
+      console.debug('WSL Containers bridge doctor emitted non-JSON output', stdout, error);
+    }
+    return { ...WslcBridgeManager.DOCTOR_RESULT_SCHEMA.safeParse(parsed).data, exitCode };
+  }
+
   async stop(): Promise<void> {
     this.#ready = false;
     this.#startPromise = undefined;
@@ -144,6 +175,22 @@ export class WslcBridgeManager {
 
   protected spawnBridge(executablePath: string, args: string[], options: SpawnOptionsWithoutStdio): BridgeChildProcess {
     return spawn(executablePath, args, options);
+  }
+
+  protected runDoctor(
+    executablePath: string,
+    args: string[],
+    options: ExecFileOptions,
+  ): Promise<{ exitCode: number; stdout: string }> {
+    return new Promise((resolveRun, rejectRun) => {
+      execFile(executablePath, args, { ...options, encoding: 'utf8' }, (error, stdout) => {
+        if (error && typeof error.code !== 'number') {
+          rejectRun(error);
+          return;
+        }
+        resolveRun({ exitCode: error ? Number(error.code) : 0, stdout });
+      });
+    });
   }
 
   protected resolveBridgeExecutable(architecture: string): string {
